@@ -70,7 +70,7 @@ class Abilities {
 	 * @return string[] Enabled operation names.
 	 */
 	public static function operations( $collection ) {
-		return (array) apply_filters( $collection->get_namespace() . '_read_abilities', array( 'list', 'get', 'aggregate', 'tab', 'field-options' ), $collection );
+		return (array) apply_filters( $collection->get_namespace() . '_read_abilities', array( 'list', 'get', 'aggregate', 'tab', 'field-options', 'schema' ), $collection );
 	}
 
 	/**
@@ -101,7 +101,7 @@ class Abilities {
 		$store    = $collection->get_namespace();
 		$singular = $collection->get_label( 'abilities_singular', str_replace( array( '-', '_' ), ' ', "$store $single" ) );
 		$plural   = $collection->get_label( 'abilities_plural', str_replace( array( '-', '_' ), ' ', "$store $name" ) );
-		$query    = $collection->get_query_schema();
+		$query    = $this->query_schema( $collection );
 		$props    = $collection->get_rest_schema()['properties'];
 		$choices  = array();
 		foreach ( $collection->get_props() as $prop ) {
@@ -112,19 +112,8 @@ class Abilities {
 			if ( $prop->is_tokens || null !== $prop->enum ) {
 				$choices[] = $prop->name;
 			}
-			// Apply read guidance to every derived filter, including dates and exclusions.
-			foreach ( array_keys( $prop->get_query_schema() ) as $filter ) {
-				if ( isset( $query[ $filter ] ) ) {
-					$query[ $filter ]['description'] = $prop->get_abilities_description( 'read', $query[ $filter ]['description'] ?? '' );
-				}
-			}
 		}
-		$query += array(
-			'page' => array(
-				'type'    => 'integer',
-				'minimum' => 1,
-			),
-		);
+
 		$id     = array(
 			'id' => array(
 				'type'    => 'integer',
@@ -134,9 +123,26 @@ class Abilities {
 		if ( isset( $props['id']['description'] ) ) {
 			$id['id']['description'] = $props['id']['description'];
 		}
-		if ( isset( $query['join'] ) ) {
-			$query['join']['description'] = $this->describe_joins( $collection );
+
+		if ( in_array( 'schema', $enabled, true ) ) {
+			$this->add(
+				'schema',
+				"get-$single-collection-schema",
+				"Get $singular collection schema",
+				"Discover fields, field meanings, option lookups, filters, aggregate inputs, and registered joins for $plural. Read important_info before constructing queries. Returns metadata without fetching records or enumerating field values.",
+				array(),
+				array(),
+				array(
+					'collection'     => array( 'type' => 'object' ),
+					'important_info' => array( 'type' => 'object' ),
+					'fields'         => array( 'type' => 'object' ),
+					'query_schema'   => array( 'type' => 'object' ),
+					'joins'          => array( 'type' => 'object' ),
+					'tools'          => array( 'type' => 'object' ),
+				)
+			);
 		}
+
 		if ( in_array( 'list', $enabled, true ) ) {
 			$this->add(
 				'list',
@@ -231,11 +237,184 @@ class Abilities {
 				'aggregate',
 				"aggregate-$name",
 				"Summarize $plural",
-				"Calculate counts and summary statistics for $plural. Supports multiple functions per field, arithmetic expressions, date grouping, sorting, and result limits." . ( isset( $query['join'] ) ? " Inspect the join input for available relationships and related field-discovery tools." : '' ),
+				"Calculate counts and summary statistics for $plural. Supports multiple functions per field, arithmetic expressions, date grouping, sorting, and result limits." . ( isset( $query['join'] ) ? ' Inspect the join input for available relationships and related field-discovery tools.' : '' ),
 				$this->aggregate_schema( $collection, $query ),
 				array( 'aggregate' )
 			);
 		}
+	}
+
+	/**
+	 * Get the discovery ability identifier shared by descriptions and response metadata.
+	 *
+	 * @param Collection $collection Collection being described.
+	 * @return string
+	 */
+	private static function schema_ability_name( $collection ) {
+		return self::slug( $collection->get_namespace() ) . '/get-' . self::slug( $collection->get_singular_name() ?: $collection->get_name() ) . '-collection-schema';
+	}
+
+	/**
+	 * Describe query filters once for both executable tools and schema discovery.
+	 *
+	 * @param Collection $collection Collection supplying filters.
+	 * @return array Query input properties, retaining REST validation callbacks until normalization.
+	 */
+	private function query_schema( $collection ) {
+		$query = $collection->get_query_schema();
+		foreach ( $collection->get_props() as $prop ) {
+			foreach ( array_keys( $prop->get_query_schema() ) as $filter ) {
+				if ( isset( $query[ $filter ] ) ) {
+					$query[ $filter ]['description'] = $prop->get_abilities_description( 'read', $query[ $filter ]['description'] ?? '' );
+				}
+			}
+		}
+		$query += array(
+			'page' => array(
+				'type'    => 'integer',
+				'minimum' => 1,
+			),
+		);
+		if ( isset( $query['join'] ) ) {
+			$query['join']['description'] = $this->describe_joins( $collection );
+		}
+		return $query;
+	}
+
+	/**
+	 * Build compact discovery metadata after the collection read permission check.
+	 *
+	 * Values and suggestions are deliberately resolved only by the field-options ability:
+	 * token inventories can be large, dynamic, or require an additional database query.
+	 *
+	 * @param Collection $collection Collection being inspected.
+	 * @return array Agent-facing schema without admin presentation settings or record data.
+	 */
+	private function collection_schema( $collection ) {
+		$enabled = self::operations( $collection );
+		$store   = self::slug( $collection->get_namespace() );
+		$name    = self::slug( $collection->get_name() );
+		$single  = self::slug( $collection->get_singular_name() ?: $collection->get_name() );
+		$tools   = array();
+		foreach ( array(
+			'schema'        => self::schema_ability_name( $collection ),
+			'list'          => "$store/list-$name",
+			'get'           => "$store/get-$single",
+			'aggregate'     => "$store/aggregate-$name",
+			'field-options' => "$store/get-$single-field-options",
+			'tab'           => "$store/get-$single-tab",
+		) as $operation => $ability ) {
+			if ( in_array( $operation, $enabled, true ) && wp_has_ability( $ability ) ) {
+				$tools[ $operation ] = $ability;
+			}
+		}
+		$query  = $this->query_schema( $collection );
+		$rest   = $this->controller->get_item_schema()['properties'] ?? array();
+		$create = $this->controller->get_endpoint_args_for_item_schema( \WP_REST_Server::CREATABLE );
+		$main   = $collection->get_known_fields()['main'];
+		$fields = array();
+		foreach ( $collection->get_props() as $prop ) {
+			if ( ! isset( $rest[ $prop->name ] ) ) {
+				continue;
+			}
+			$definition                  = $rest[ $prop->name ];
+			$field                       = self::normalize_schema( array_intersect_key( $definition, array_flip( array( 'type', 'format', 'items', 'properties', 'default', 'minLength', 'maxLength', 'pattern', 'minimum', 'maximum' ) ) ) );
+			$field['label']              = $prop->label ?: $prop->name;
+			$field['description']        = $prop->get_abilities_description( 'read', $definition['description'] ?? '' );
+			$field['context']            = $definition['context'] ?? array();
+			$field['readonly']           = ! empty( $definition['readonly'] );
+			$field['required_on_create'] = ! empty( $create[ $prop->name ]['required'] );
+			$field['nullable']           = in_array( 'null', (array) ( $definition['type'] ?? array() ), true );
+			$field['multiple']           = in_array( 'array', (array) ( $definition['type'] ?? array() ), true );
+			$field['is_dynamic']         = (bool) $prop->is_dynamic;
+			$field['is_date']            = $prop->is_date();
+			$field['is_date_time']       = $prop->is_date_time();
+			$field['is_tokens']          = (bool) $prop->is_tokens;
+			$field['has_options']        = $prop->is_tokens || null !== $prop->enum;
+			$field['query_filters']      = array_values( array_intersect( array_keys( $prop->get_query_schema() ), array_keys( $query ) ) );
+			$field['aggregatable']       = in_array( $prop->name, $main, true );
+			if ( $field['has_options'] && isset( $tools['field-options'] ) ) {
+				$field['options_lookup'] = array(
+					'ability' => $tools['field-options'],
+					'input'   => array( 'field' => $prop->name ),
+				);
+			}
+			$fields[ $prop->name ] = $field;
+		}
+		$joins = array();
+		foreach ( $collection->joins as $alias => $config ) {
+			$on    = $config['on'] ?? '';
+			$parts = preg_split( '/\.|__/', $on );
+			$type  = strtoupper( $config['type'] ?? 'INNER' );
+			$join  = array(
+				'collection'        => $config['collection'],
+				'on'                => $on,
+				'foreign_key'       => $config['foreign_key'] ?? 'id',
+				'type'              => in_array( $type, array( 'INNER', 'LEFT', 'RIGHT' ), true ) ? $type : 'INNER',
+				'requires'          => count( $parts ) > 1 && isset( $collection->joins[ $parts[0] ] ) ? array( $parts[0] ) : array(),
+				'field_prefix'      => $alias . '.',
+				'expression_prefix' => $alias . '__',
+			);
+			try {
+				$related = Collection::instance( $config['collection'] );
+				$ability = self::schema_ability_name( $related );
+				if ( in_array( 'schema', self::operations( $related ), true ) && wp_has_ability( $ability ) ) {
+					$join['schema_ability'] = $ability;
+				}
+			} catch ( Store_Exception $exception ) {
+				// A configured relationship may refer to an inactive extension's collection.
+			}
+			$joins[ $alias ] = $join;
+		}
+		$response = array(
+			'collection'     => array(
+				'namespace'     => $collection->get_namespace(),
+				'name'          => $collection->get_name(),
+				'singular_name' => $collection->get_singular_name(),
+				'label'         => $collection->get_label( 'name', $collection->get_name() ),
+				'description'   => $collection->get_abilities_description( 'schema', 'Inspect this collection and its supported queries.' ),
+			),
+			'important_info' => array(
+				'field_names'       => 'Fields are keyed by their exact property names. Use these keys in queries and writes, not display labels. type/anyOf and other JSON Schema keywords describe values. Individual tools retain the authoritative input schemas and required arguments.',
+				'has_options'       => 'True means the field has configured choices or token suggestions. When is_tokens is false, select a stored value from the lookup. When is_tokens is true, the suggestions are not exhaustive.',
+				'is_tokens'         => 'True means values are open-ended: option lookups return suggestions, and new values are accepted subject to other field validation. False does not itself mean a field has fixed choices; check has_options.',
+				'options_lookup'    => 'For has_options fields, call options_lookup.ability with options_lookup.input to get current stored values and display labels, including configured choices without assigned records. Pass stored values, not labels. Enum values and suggestions are not embedded here. If no lookup is advertised, that operation is unavailable.',
+				'is_date'           => 'True for date-like storage: DATE, DATETIME, or TIMESTAMP. If is_date_time is false, the field is date-only (YYYY-MM-DD). These flags do not change the JSON value type.',
+				'is_date_time'      => 'True for DATETIME or TIMESTAMP: the value includes a date and a time. Follow field descriptions and query formats; this flag alone does not specify timezone. Aggregate date grouping uses the configured site timezone.',
+				'is_dynamic'        => 'True means the field is computed rather than stored as a main-table column. Do not assume every readable field can be filtered or aggregated; consult query_filters and aggregatable.',
+				'field_constraints' => 'readonly describes the REST field, not the current user permissions. required_on_create comes from the REST creation schema. nullable means the value schema accepts null. multiple means the value schema accepts an array. context lists REST response contexts; record/list abilities request edit context for raw values.',
+				'query_schema'      => 'JSON Schema for list/query inputs. query_filters lists the filters belonging to each field, including date and exclusion variants. Use only inputs advertised by the tool being called; discovery does not grant permission to execute a disabled operation.',
+				'aggregate_schema'  => 'When aggregation is enabled, this is its input JSON Schema. Aggregate several fields by adding field keys; each accepts a function or function/configuration list. COUNT with distinct:true counts unique non-null values. groupby supports fields, field lists, date parts, and aliases. extra_fields uses MIN within each group.',
+				'joins'             => 'Only registered join aliases are supported. Include requires dependencies first, then the alias in join. Use field_prefix for aggregate/groupby/extra_fields and expression_prefix in arithmetic expressions. schema_ability discovers the related collection. Joins may multiply rows and inflate sums or averages; distinct counts do not fix those sums.',
+			),
+			'fields'         => $fields ?: (object) array(),
+			'query_schema'   => self::normalize_schema(
+				array(
+					'type'                 => 'object',
+					'properties'           => $query,
+					'additionalProperties' => false,
+				)
+			),
+			'joins'          => $joins ?: (object) array(),
+			'tools'          => $tools ?: (object) array(),
+		);
+		if ( in_array( 'aggregate', $enabled, true ) ) {
+			$response['aggregate_schema'] = self::normalize_schema(
+				array(
+					'type'                 => 'object',
+					'properties'           => $this->aggregate_schema( $collection, $query ),
+					'required'             => array( 'aggregate' ),
+					'additionalProperties' => false,
+				)
+			);
+		}
+		/**
+		 * Filter compact discovery metadata without changing ordinary REST or table schemas.
+		 *
+		 * @param array      $response   Discovery metadata and important field guidance.
+		 * @param Collection $collection Collection being inspected.
+		 */
+		return apply_filters( 'hizzle_store_collection_abilities_schema', $response, $collection );
 	}
 
 	/**
@@ -261,11 +440,13 @@ class Abilities {
 			}
 			$operations = self::operations( $related );
 			$namespace  = self::slug( $related->get_namespace() );
-			if ( in_array( 'list', $operations, true ) ) {
-				$tool = $namespace . '/list-' . self::slug( $related->get_name() );
+			if ( in_array( 'schema', $operations, true ) ) {
+				$description .= sprintf( ' Discover related fields with %s; prefix stored field names with %s.', self::schema_ability_name( $related ), $alias . '.' );
+			} elseif ( in_array( 'list', $operations, true ) ) {
+				$tool         = $namespace . '/list-' . self::slug( $related->get_name() );
 				$description .= sprintf( ' Inspect the input fields of %s for related field names; prefix stored field names with %s.', $tool, $alias . '.' );
 			} elseif ( in_array( 'get', $operations, true ) ) {
-				$tool = $namespace . '/get-' . self::slug( $related->get_singular_name() ?: $related->get_name() );
+				$tool         = $namespace . '/get-' . self::slug( $related->get_singular_name() ?: $related->get_name() );
 				$description .= sprintf( ' Inspect the output schema of %s for related fields; prefix stored field names with %s.', $tool, $alias . '.' );
 			}
 		}
@@ -291,21 +472,33 @@ class Abilities {
 				$fields[ $alias . '.' . $field ] = true;
 			}
 		}
-		$field      = array( 'type' => 'string', 'enum' => array_keys( $fields ) );
-		$function   = array( 'type' => 'string', 'enum' => array( 'COUNT', 'MIN', 'MAX', 'SUM', 'AVG' ) );
-		$identifier = array( 'type' => 'string', 'pattern' => '^[a-zA-Z_][a-zA-Z0-9_]*$' );
-		$config     = array(
+		$field                      = array(
+			'type' => 'string',
+			'enum' => array_keys( $fields ),
+		);
+		$function                   = array(
+			'type' => 'string',
+			'enum' => array( 'COUNT', 'MIN', 'MAX', 'SUM', 'AVG' ),
+		);
+		$identifier                 = array(
+			'type'    => 'string',
+			'pattern' => '^[a-zA-Z_][a-zA-Z0-9_]*$',
+		);
+		$config                     = array(
 			'type'                 => 'object',
 			'properties'           => array(
 				'function'   => $function,
-				'expression' => array( 'type' => 'string', 'description' => 'Arithmetic using stored field names, numbers and +, -, *, /, for example amount * currency_rate. Joined fields use alias__field and require their alias in join.' ),
+				'expression' => array(
+					'type'        => 'string',
+					'description' => 'Arithmetic using stored field names, numbers and +, -, *, /, for example amount * currency_rate. Joined fields use alias__field and require their alias in join.',
+				),
 				'as'         => $identifier,
 				'distinct'   => array( 'type' => 'boolean' ),
 			),
 			'required'             => array( 'function' ),
 			'additionalProperties' => false,
 		);
-		$metric = array(
+		$metric                     = array(
 			'anyOf' => array(
 				$function,
 				array(
@@ -315,42 +508,72 @@ class Abilities {
 				),
 			),
 		);
-		$groups     = array_fill_keys( array_keys( $fields ), $identifier );
-		$properties = array_diff_key( $query, array_flip( array( 'page', 'paged', 'per_page', 'offset', 'order', 'orderby' ) ) );
-		$properties['aggregate'] = array(
-			'type' => 'object',
-			'description' => 'Aggregate multiple fields in one request by adding one key per stored field. Map each field to COUNT, MIN, MAX, SUM, AVG, or a list of functions or configuration objects. Each configuration requires function and accepts expression, as, and distinct (boolean). Set distinct to true with COUNT to count unique non-null values of that field. Expressions use arithmetic on stored fields; joined fields use alias__field. Example: {"amount":[{"function":"SUM","expression":"amount * currency_rate"},"AVG"],"id":[{"function":"COUNT","distinct":true}]}. This returns sum_amount, avg_amount, and count_id together. Default result names are lowercase function_field; dots become underscores. Use as to override a result name. Base fields: ' . implode( ', ', $collection->get_known_fields()['main'] ) . '. For joined fields, inspect join guidance and the supported groupby fields.',
+		$groups                     = array_fill_keys( array_keys( $fields ), $identifier );
+		$properties                 = array_diff_key( $query, array_flip( array( 'page', 'paged', 'per_page', 'offset', 'order', 'orderby' ) ) );
+		$properties['aggregate']    = array(
+			'type'                 => 'object',
+			'description'          => 'Aggregate multiple fields in one request by adding one key per stored field. Map each field to COUNT, MIN, MAX, SUM, AVG, or a list of functions or configuration objects. Each configuration requires function and accepts expression, as, and distinct (boolean). Set distinct to true with COUNT to count unique non-null values of that field. Expressions use arithmetic on stored fields; joined fields use alias__field. Example: {"amount":[{"function":"SUM","expression":"amount * currency_rate"},"AVG"],"id":[{"function":"COUNT","distinct":true}]}. This returns sum_amount, avg_amount, and count_id together. Default result names are lowercase function_field; dots become underscores. Use as to override a result name. Base fields: ' . implode( ', ', $collection->get_known_fields()['main'] ) . '. For joined fields, inspect join guidance and the supported groupby fields.',
 			// A typed map avoids repeating the full function schema for every joined column.
 			// Query::prefix_field still validates field names against registered collections.
 			'additionalProperties' => $metric,
-			'minProperties' => 1,
+			'minProperties'        => 1,
 		);
-		$properties['groupby'] = array(
+		$properties['groupby']      = array(
 			'description' => 'A stored field, a list of fields, or a field-to-date-part/alias map. Date parts: hour, day, week, month, year, day_of_week (Monday=0), interpreted in the site timezone. Date results use cast_field aliases; other map values name the result column. Example: {"date_completed":"month"} or {"customers.country":"name"}.',
-			'anyOf' => array(
+			'anyOf'       => array(
 				$field,
-				array( 'type' => 'array', 'items' => $field ),
-				array( 'type' => 'object', 'properties' => $groups, 'additionalProperties' => false ),
+				array(
+					'type'  => 'array',
+					'items' => $field,
+				),
+				array(
+					'type'                 => 'object',
+					'properties'           => $groups,
+					'additionalProperties' => false,
+				),
 			),
 		);
 		$properties['extra_fields'] = array(
 			'description' => 'Additional stored fields to return. Each uses MIN within its group, so choose fields whose values are consistent within that group.',
-			'anyOf' => array( $field, array( 'type' => 'array', 'items' => $field ) ),
+			'anyOf'       => array(
+				$field,
+				array(
+					'type'  => 'array',
+					'items' => $field,
+				),
+			),
 		);
-		$properties['orderby'] = array( 'type' => 'string', 'description' => 'Result column to sort by, such as sum_amount, count_id, cast_date_completed, or a custom as/group alias.', 'pattern' => '^[a-zA-Z_][a-zA-Z0-9_]*$' );
-		$properties['order'] = array( 'type' => 'string', 'enum' => array( 'asc', 'desc' ) );
-		$properties['number'] = array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Maximum number of summary rows to return. Omit to return all groups.' );
+		$properties['orderby']      = array(
+			'type'        => 'string',
+			'description' => 'Result column to sort by, such as sum_amount, count_id, cast_date_completed, or a custom as/group alias.',
+			'pattern'     => '^[a-zA-Z_][a-zA-Z0-9_]*$',
+		);
+		$properties['order']        = array(
+			'type' => 'string',
+			'enum' => array( 'asc', 'desc' ),
+		);
+		$properties['number']       = array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'description' => 'Maximum number of summary rows to return. Omit to return all groups.',
+		);
 		if ( isset( $properties['join'] ) ) {
-			$aliases = implode( '|', array_map( 'preg_quote', array_keys( $collection->joins ) ) );
+			$aliases            = implode( '|', array_map( 'preg_quote', array_keys( $collection->joins ) ) );
 			$properties['join'] = array(
 				'description' => $this->describe_joins( $collection ),
-				'anyOf' => array(
+				'anyOf'       => array(
 					array(
 						'type'        => 'string',
 						'description' => 'One alias or comma-separated aliases in dependency order.',
 						'pattern'     => '^(' . $aliases . ')(\s*,\s*(' . $aliases . '))*$',
 					),
-					array( 'type' => 'array', 'items' => array( 'type' => 'string', 'enum' => array_keys( $collection->joins ) ) ),
+					array(
+						'type'  => 'array',
+						'items' => array(
+							'type' => 'string',
+							'enum' => array_keys( $collection->joins ),
+						),
+					),
 				),
 			);
 		}
@@ -360,7 +583,7 @@ class Abilities {
 	/**
 	 * Register one read operation using the collection's access policy.
 	 *
-	 * @param string   $operation   Read operation: list, get, tab, aggregate, or field-options.
+	 * @param string   $operation   Read operation: list, get, tab, aggregate, field-options, or schema.
 	 * @param string   $slug        Ability identifier before the store namespace is added.
 	 * @param string   $label       Display name shown to ability consumers.
 	 * @param string   $description Description of what the ability reads.
@@ -409,6 +632,9 @@ class Abilities {
 				),
 			);
 			$output_schema['required']   = array( 'results' );
+		}
+		if ( 'schema' !== $operation && in_array( 'schema', self::operations( $collection ), true ) ) {
+			$description .= sprintf( ' Inspect %s for field meanings, available filters, options lookups, and join capabilities.', self::schema_ability_name( $collection ) );
 		}
 		wp_register_ability(
 			$store . '/' . self::slug( $slug ),
@@ -478,6 +704,9 @@ class Abilities {
 			return new \WP_Error( 'hizzle_store_invalid_identifier', 'Supply exactly one identifier.' );
 		}
 
+		if ( 'schema' === $operation ) {
+			return $this->collection_schema( $collection );
+		}
 		if ( 'field-options' === $operation ) {
 			$prop    = $collection->get_prop( $args['field'] );
 			$options = array();
@@ -581,6 +810,8 @@ class Abilities {
 			$args       = array();
 		} elseif ( 'aggregate' === $operation ) {
 			$route .= '/aggregate';
+		} elseif ( 'schema' === $operation ) {
+			$route .= '/collection_schema';
 		}
 		if ( 'get' === $operation || 'list' === $operation ) {
 			$args['context'] = 'edit';
@@ -602,8 +833,8 @@ class Abilities {
 		$schema     = $this->controller->get_item_schema();
 		foreach ( $collection->get_props() as $prop ) {
 			if ( isset( $schema['properties'][ $prop->name ] ) ) {
-				$field    = $schema['properties'][ $prop->name ];
-				$property = array_intersect_key( $field, array_flip( array( 'type', 'description', 'items', 'properties' ) ) );
+				$field                   = $schema['properties'][ $prop->name ];
+				$property                = array_intersect_key( $field, array_flip( array( 'type', 'description', 'items', 'properties' ) ) );
 				$property['description'] = $prop->get_abilities_description( 'read', $field['description'] ?? '' );
 				// Text storage can contain structured values returned by record getters.
 				if ( in_array( $prop->type, array( 'TEXT', 'LONGTEXT', 'MEDIUMTEXT', 'TINYTEXT' ), true ) && ! isset( $field['items'] ) && ! isset( $field['properties'] ) ) {
@@ -637,12 +868,12 @@ class Abilities {
 				// Keep each complete alternative: adapters may collapse type arrays to a string.
 				$alternatives = array();
 				foreach ( $types as $type ) {
-					$branch = $schema;
+					$branch         = $schema;
 					$branch['type'] = $type;
 					unset( $branch['description'], $branch['default'] );
 					$alternatives[] = self::normalize_schema( $branch );
 				}
-				$schema = array_intersect_key( $schema, array_flip( array( 'description', 'default' ) ) );
+				$schema          = array_intersect_key( $schema, array_flip( array( 'description', 'default' ) ) );
 				$schema['anyOf'] = $alternatives;
 			}
 		}
