@@ -4,7 +4,7 @@ namespace Hizzle\Store;
 
 defined( 'ABSPATH' ) || exit;
 
-/** Read-only WordPress abilities for a collection with a datastore REST controller. */
+/** WordPress abilities for a collection with a datastore REST controller. */
 class Abilities {
 	/** @var array Collections already connected to registration hooks. */
 	private static $registered = array();
@@ -74,6 +74,16 @@ class Abilities {
 	}
 
 	/**
+	 * Filter enabled writes independently of collection read operations.
+	 *
+	 * @param Collection $collection Collection whose write operations are being registered.
+	 * @return string[] Enabled write operation names.
+	 */
+	public static function write_operations( $collection ) {
+		return (array) apply_filters( $collection->get_namespace() . '_write_abilities', array( 'delete' ), $collection );
+	}
+
+	/**
 	 * Backwards-compatible wrapper for complete property ability descriptions.
 	 *
 	 * @param Collection $collection Collection supplied by the legacy caller.
@@ -92,7 +102,7 @@ class Abilities {
 		if ( ! $collection ) {
 			return;
 		}
-		$enabled = self::operations( $collection );
+		$enabled = array_merge( self::operations( $collection ), self::write_operations( $collection ) );
 		if ( ! $enabled ) {
 			return;
 		}
@@ -168,18 +178,18 @@ class Abilities {
 			);
 		}
 		if ( in_array( 'get', $enabled, true ) ) {
-			$selectors = $id;
-			foreach ( $collection->keys['unique'] ?? array() as $key ) {
-				if ( ! isset( $props[ $key ] ) ) {
-					continue;
-				}
-				$selectors[ $key ]         = array_intersect_key( $props[ $key ], array_flip( array( 'description', 'maxLength', 'format' ) ) );
-				$selectors[ $key ]['type'] = in_array( 'integer', (array) $props[ $key ]['type'], true ) ? 'integer' : 'string';
-				if ( 'email' === $key ) {
-					$selectors[ $key ]['format'] = 'email';
-				}
-			}
-			$this->add( 'get', "get-$single", "Get $singular", "Retrieve one $singular. Supply exactly one identifier.", $selectors );
+			$this->add( 'get', "get-$single", "Get $singular", "Retrieve one $singular. Supply exactly one identifier.", $this->selectors( $collection ) );
+		}
+		if ( in_array( 'delete', $enabled, true ) ) {
+			$this->add(
+				'delete',
+				"delete-$single",
+				"Delete $singular",
+				( $collection->is_cpt() ? "Delete one $singular following WordPress deletion/trash behavior." : "Permanently delete one $singular." ) . " Supply exactly one identifier: id or one of the advertised unique keys.",
+				$this->selectors( $collection, 'delete' ),
+				array(),
+				array( 'deleted' => array( 'type' => 'boolean', 'description' => 'Whether the selected record was successfully deleted or moved to trash.' ) )
+			);
 		}
 		if ( $choices && in_array( 'field-options', $enabled, true ) ) {
 			$this->add(
@@ -245,6 +255,37 @@ class Abilities {
 	}
 
 	/**
+	 * Build shared single-record selectors from the configured unique keys.
+	 *
+	 * @param Collection $collection Collection whose identifiers are supported by REST.
+	 * @param string     $operation Property description operation: read or delete.
+	 * @return array Selector schemas; callers must supply exactly one selector.
+	 */
+	private function selectors( $collection, $operation = 'read' ) {
+		$props     = $collection->get_rest_schema()['properties'];
+		$selectors = array( 'id' => array( 'type' => 'integer', 'minimum' => 1 ) );
+		foreach ( array_unique( array_merge( array( 'id' ), $collection->keys['unique'] ?? array() ) ) as $key ) {
+			if ( ! isset( $props[ $key ] ) ) {
+				continue;
+			}
+			$prop                    = $collection->get_prop( $key );
+			$selector                = array_intersect_key( $props[ $key ], array_flip( array( 'maxLength', 'format' ) ) );
+			$selector['description'] = $prop ? $prop->get_abilities_description( $operation, $props[ $key ]['description'] ?? '' ) : ( $props[ $key ]['description'] ?? '' );
+			$selector['type']        = 'id' === $key || in_array( 'integer', (array) $props[ $key ]['type'], true ) ? 'integer' : 'string';
+			if ( 'id' === $key ) {
+				$selector['minimum'] = 1;
+			} elseif ( 'string' === $selector['type'] ) {
+				$selector['minLength'] = 1;
+			}
+			if ( 'email' === $key ) {
+				$selector['format'] = 'email';
+			}
+			$selectors[ $key ] = $selector;
+		}
+		return $selectors;
+	}
+
+	/**
 	 * Get the discovery ability identifier shared by descriptions and response metadata.
 	 *
 	 * @param Collection $collection Collection being described.
@@ -291,7 +332,7 @@ class Abilities {
 	 * @return array Agent-facing schema without admin presentation settings or record data.
 	 */
 	private function collection_schema( $collection ) {
-		$enabled = self::operations( $collection );
+		$enabled = array_merge( self::operations( $collection ), self::write_operations( $collection ) );
 		$store   = self::slug( $collection->get_namespace() );
 		$name    = self::slug( $collection->get_name() );
 		$single  = self::slug( $collection->get_singular_name() ?: $collection->get_name() );
@@ -300,6 +341,7 @@ class Abilities {
 			'schema'        => self::schema_ability_name( $collection ),
 			'list'          => "$store/list-$name",
 			'get'           => "$store/get-$single",
+			'delete'        => "$store/delete-$single",
 			'aggregate'     => "$store/aggregate-$name",
 			'field-options' => "$store/get-$single-field-options",
 			'tab'           => "$store/get-$single-tab",
@@ -371,6 +413,7 @@ class Abilities {
 				'namespace'     => $collection->get_namespace(),
 				'name'          => $collection->get_name(),
 				'singular_name' => $collection->get_singular_name(),
+				'unique_keys'   => array_keys( $this->selectors( $collection ) ),
 				'label'         => $collection->get_label( 'name', $collection->get_name() ),
 				'description'   => $collection->get_abilities_description( 'schema', 'Inspect this collection and its supported queries.' ),
 			),
@@ -581,12 +624,12 @@ class Abilities {
 	}
 
 	/**
-	 * Register one read operation using the collection's access policy.
+	 * Register one operation using the collection's corresponding REST access policy.
 	 *
-	 * @param string   $operation   Read operation: list, get, tab, aggregate, field-options, or schema.
+	 * @param string   $operation   Operation: list, get, delete, tab, aggregate, field-options, or schema.
 	 * @param string   $slug        Ability identifier before the store namespace is added.
 	 * @param string   $label       Display name shown to ability consumers.
-	 * @param string   $description Description of what the ability reads.
+	 * @param string   $description Description of what the ability does.
 	 * @param array    $properties  Input property schemas keyed by input name.
 	 * @param string[] $required    Optional. Names of required input properties.
 	 * @param array    $output      Optional. Output property schemas keyed by name. All supplied properties are required.
@@ -602,7 +645,7 @@ class Abilities {
 		);
 		if ( $required ) {
 			$input['required'] = $required;
-		} elseif ( 'get' === $operation ) {
+		} elseif ( in_array( $operation, array( 'get', 'delete' ), true ) ) {
 			$input['minProperties'] = 1;
 			// Enforce exactly one selector in callbacks; some MCP clients miscount maxProperties.
 		} else {
@@ -648,18 +691,21 @@ class Abilities {
 					/**
 					 * Fires on entry to the permission callback.
 					 *
-					 * @param string     $operation  Read operation name.
+					 * @param string     $operation  Collection operation name.
 					 * @param string     $route      Collection REST path.
 					 * @param Collection $collection Collection whose access is being checked.
 					 * @param array      $args       Caller input supplied to the permission check.
 					 */
 					do_action( 'hizzle_store_ability_permission_check', $operation, $route, $collection, $args );
 
-					if ( 'get' === $operation && ( ! is_array( $args ) || 1 !== count( $args ) ) ) {
+					if ( in_array( $operation, array( 'get', 'delete' ), true ) && ( ! is_array( $args ) || 1 !== count( $args ) ) ) {
 						return new \WP_Error( 'hizzle_store_invalid_identifier', 'Supply exactly one identifier.' );
 					}
 
 					$request = $this->request( $operation, $route, $args );
+					if ( 'delete' === $operation ) {
+						return true === $this->controller->delete_item_permissions_check( $request );
+					}
 					if ( 'get' === $operation || 'tab' === $operation ) {
 						return true === $this->controller->get_item_permissions_check( $request );
 					}
@@ -672,8 +718,8 @@ class Abilities {
 					'show_in_rest' => true,
 					'mcp'          => array( 'public' => true ),
 					'annotations'  => array(
-						'readonly'    => true,
-						'destructive' => false,
+						'readonly'    => 'delete' !== $operation,
+						'destructive' => 'delete' === $operation,
 					),
 				),
 			)
@@ -683,7 +729,7 @@ class Abilities {
 	/**
 	 * Resolve choices after authorization, or dispatch to the registered endpoint.
 	 *
-	 * @param string     $operation  Registered read operation to execute.
+	 * @param string     $operation  Registered collection operation to execute.
 	 * @param string     $route      Collection REST path before adding a record or operation suffix.
 	 * @param Collection $collection Collection supplying the records and field definitions.
 	 * @param array      $args       Validated ability inputs keyed by property name.
@@ -693,14 +739,14 @@ class Abilities {
 		/**
 		 * Fires after authorization, before an ability operation is executed.
 		 *
-		 * @param string     $operation  Read operation name.
+		 * @param string     $operation  Collection operation name.
 		 * @param string     $route      Collection REST path.
 		 * @param Collection $collection Collection supplying the records.
 		 * @param array      $args       Validated caller input, before REST parameters are added.
 		 */
 		do_action( 'hizzle_store_ability_execute', $operation, $route, $collection, $args );
 
-		if ( 'get' === $operation && ( ! is_array( $args ) || 1 !== count( $args ) ) ) {
+		if ( in_array( $operation, array( 'get', 'delete' ), true ) && ( ! is_array( $args ) || 1 !== count( $args ) ) ) {
 			return new \WP_Error( 'hizzle_store_invalid_identifier', 'Supply exactly one identifier.' );
 		}
 
@@ -745,7 +791,7 @@ class Abilities {
 		 * The original ability input remains separate from context and _fields.
 		 *
 		 * @param \WP_REST_Request $request    Internal REST request.
-		 * @param string           $operation  Read operation name.
+		 * @param string           $operation  Collection operation name.
 		 * @param Collection       $collection Collection supplying the records.
 		 * @param array            $args       Original validated caller input.
 		 */
@@ -758,7 +804,7 @@ class Abilities {
 		 *
 		 * @param \WP_REST_Response $response   REST response, including error responses.
 		 * @param \WP_REST_Request  $request    Internal REST request.
-		 * @param string            $operation  Read operation name.
+		 * @param string            $operation  Collection operation name.
 		 * @param Collection        $collection Collection supplying the records.
 		 * @param array             $args       Original validated caller input.
 		 */
@@ -766,6 +812,9 @@ class Abilities {
 
 		if ( $response->is_error() ) {
 			return $response->as_error();
+		}
+		if ( 'delete' === $operation ) {
+			return array( 'deleted' => true );
 		}
 		if ( 'list' === $operation ) {
 			$headers = $response->get_headers();
@@ -781,14 +830,14 @@ class Abilities {
 	/**
 	 * Build the REST request used for permissions and execution.
 	 *
-	 * @param string $operation Read operation name.
+	 * @param string $operation Collection operation name.
 	 * @param string $route     Collection REST path.
 	 * @param array  $args      Validated ability input.
 	 * @return \WP_REST_Request
 	 */
 	private function request( $operation, $route, $args ) {
 		$url_params = array();
-		if ( 'get' === $operation && $args ) {
+		if ( in_array( $operation, array( 'get', 'delete' ), true ) && $args ) {
 			$key = key( $args );
 			if ( 'id' === $key ) {
 				$route     .= '/' . (int) $args['id'];
@@ -816,7 +865,7 @@ class Abilities {
 		if ( 'get' === $operation || 'list' === $operation ) {
 			$args['context'] = 'edit';
 		}
-		$request = new \WP_REST_Request( 'GET', $route );
+		$request = new \WP_REST_Request( 'delete' === $operation ? 'DELETE' : 'GET', $route );
 		$request->set_url_params( $url_params );
 		$request->set_query_params( $args );
 		return $request;
