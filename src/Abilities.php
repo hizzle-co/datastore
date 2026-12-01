@@ -69,32 +69,21 @@ class Abilities {
 	 * @param Collection $collection Collection whose read operations are being registered.
 	 * @return string[] Enabled operation names.
 	 */
-	private static function operations( $collection ) {
+	public static function operations( $collection ) {
 		return (array) apply_filters( $collection->get_namespace() . '_read_abilities', array( 'list', 'get', 'aggregate', 'tab', 'field-options' ), $collection );
 	}
 
 	/**
-	 * Add discovery guidance to choice-based read or write inputs.
+	 * Backwards-compatible wrapper for complete property ability descriptions.
 	 *
-	 * @param Collection $collection  Collection that owns the field.
-	 * @param Prop|null  $prop        Registered property, or null for an unknown field.
-	 * @param string     $description Existing input description.
+	 * @param Collection $collection Collection supplied by the legacy caller.
+	 * @param Prop|null  $prop Property to describe, or NULL to retain the fallback.
+	 * @param string     $description Contextual fallback description.
 	 * @param string     $operation Read, create, update, write, or delete.
-	 * @return string Input description with field-option guidance when available.
+	 * @return string
 	 */
 	public static function describe_field( $collection, $prop, $description, $operation = 'read' ) {
-		if ( $prop ) {
-			$description = $prop->get_abilities_description( $operation, $description );
-		}
-		if ( ! $prop || ( ! $prop->is_tokens && null === $prop->enum ) || ! in_array( 'field-options', self::operations( $collection ), true ) ) {
-			return $description;
-		}
-		$singular     = $collection->get_singular_name() ?: $collection->get_name();
-		$description .= sprintf( ' Look up current values and labels with %s/get-%s-field-options using {"field":"%s"}.', self::slug( $collection->get_namespace() ), self::slug( $singular ), $prop->name );
-		if ( $prop->is_tokens ) {
-			$description .= ' New values are also accepted.';
-		}
-		return $description;
+		return $prop ? $prop->get_abilities_description( $operation, $description, $collection ) : $description;
 	}
 
 	/** Register schemas when WordPress initializes the abilities registry. */
@@ -119,14 +108,14 @@ class Abilities {
 			if ( ! isset( $props[ $prop->name ] ) ) {
 				continue;
 			}
-			$props[ $prop->name ]['description'] = self::describe_field( $collection, $prop, $props[ $prop->name ]['description'] ?? '' );
+			$props[ $prop->name ]['description'] = $prop->get_abilities_description( 'read', $props[ $prop->name ]['description'] ?? '' );
 			if ( $prop->is_tokens || null !== $prop->enum ) {
 				$choices[] = $prop->name;
 			}
 			// Apply read guidance to every derived filter, including dates and exclusions.
 			foreach ( array_keys( $prop->get_query_schema() ) as $filter ) {
 				if ( isset( $query[ $filter ] ) ) {
-					$query[ $filter ]['description'] = self::describe_field( $collection, $prop, $query[ $filter ]['description'] ?? '' );
+					$query[ $filter ]['description'] = $prop->get_abilities_description( 'read', $query[ $filter ]['description'] ?? '' );
 				}
 			}
 		}
@@ -522,7 +511,7 @@ class Abilities {
 			if ( isset( $schema['properties'][ $prop->name ] ) ) {
 				$field    = $schema['properties'][ $prop->name ];
 				$property = array_intersect_key( $field, array_flip( array( 'type', 'description', 'items', 'properties' ) ) );
-				$property['description'] = self::describe_field( $collection, $prop, $field['description'] ?? '' );
+				$property['description'] = $prop->get_abilities_description( 'read', $field['description'] ?? '' );
 				// Text storage can contain structured values returned by record getters.
 				if ( in_array( $prop->type, array( 'TEXT', 'LONGTEXT', 'MEDIUMTEXT', 'TINYTEXT' ), true ) && ! isset( $field['items'] ) && ! isset( $field['properties'] ) ) {
 					$property['type'] = array_values( array_unique( array_merge( (array) $property['type'], array( 'array', 'object' ) ) ) );

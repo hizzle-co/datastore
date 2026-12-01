@@ -226,13 +226,14 @@ class Prop {
 	}
 
 	/**
-	 * Resolve an operation-specific ability description without changing REST schemas.
+	 * Build the complete ability description and apply its final filter without changing REST schemas.
 	 *
 	 * @param string      $operation Read, create, update, write, or delete.
 	 * @param string|null $fallback Contextual query/REST description, or the normal prop description.
+	 * @param Collection|null $collection Collection override for legacy describe_field() callers.
 	 * @return string
 	 */
-	public function get_abilities_description( $operation = 'read', $fallback = null ) {
+	public function get_abilities_description( $operation = 'read', $fallback = null, $collection = null ) {
 		$description = null;
 
 		if ( property_exists( $this, $operation . '_abilities_description' ) ) {
@@ -247,10 +248,23 @@ class Prop {
 			$description = null === $fallback ? $this->description : $fallback;
 		}
 
+		$description = (string) $description;
+		$collection  = null === $collection ? $this->get_collection() : $collection;
+		if ( $collection && ( $this->is_tokens || null !== $this->enum ) && in_array( 'field-options', Abilities::operations( $collection ), true ) ) {
+			$singular = $collection->get_singular_name() ?: $collection->get_name();
+			// Match the slug normalization used when Datastore registers read abilities.
+			$store_slug = sanitize_title( str_replace( '_', '-', $collection->get_namespace() ) );
+			$field_slug = sanitize_title( str_replace( '_', '-', $singular ) );
+			$description .= sprintf( ' Look up current values and labels with %s/get-%s-field-options using {"field":"%s"}.', $store_slug, $field_slug, $this->name );
+			if ( $this->is_tokens ) {
+				$description .= ' New values are also accepted.';
+			}
+		}
+
 		/**
-		 * Filter the resolved ability description on every call, including fallback values.
+		 * Filter the complete ability description after fallbacks and lookup guidance.
 		 *
-		 * @param string $description Resolved description.
+		 * @param string $description Complete description, including any lookup guidance.
 		 * @param string $operation   Read, create, update, write, or delete operation.
 		 * @param Prop   $prop        Property being described.
 		 */

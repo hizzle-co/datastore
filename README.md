@@ -526,8 +526,13 @@ add_filter(
 );
 ```
 
-The filter runs after fallback resolution on every call and receives the resolved
-description, operation, and Prop instance. Ability schema builders should call
-`Abilities::describe_field( $collection, $prop, $fallback, $operation )` so Datastore
-adds field-options lookup guidance in one place, and only when that read operation
-is enabled. Custom descriptions and filters should not add that lookup instruction.
+The getter adds field-options lookup guidance when the property has choices or
+accepts tokens, its collection exists, and the field-options read operation is
+enabled. The filter runs last on every call and receives the complete description,
+operation, and Prop instance. It can prepend guidance, replace the whole description,
+or remove the generated lookup text. Ordinary REST descriptions stay unchanged.
+
+Ability schema builders should call `$prop->get_abilities_description( $operation,
+$fallback )` directly. `Abilities::describe_field( $collection, $prop, $fallback,
+$operation )` remains a backwards-compatible wrapper. It forwards the explicit
+collection to the getter and returns the fallback unchanged when no property exists.
