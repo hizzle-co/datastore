@@ -79,9 +79,13 @@ class Abilities {
 	 * @param Collection $collection  Collection that owns the field.
 	 * @param Prop|null  $prop        Registered property, or null for an unknown field.
 	 * @param string     $description Existing input description.
+	 * @param string     $operation Read, create, update, write, or delete.
 	 * @return string Input description with field-option guidance when available.
 	 */
-	public static function describe_field( $collection, $prop, $description ) {
+	public static function describe_field( $collection, $prop, $description, $operation = 'read' ) {
+		if ( $prop ) {
+			$description = $prop->get_abilities_description( $operation, $description );
+		}
 		if ( ! $prop || ( ! $prop->is_tokens && null === $prop->enum ) || ! in_array( 'field-options', self::operations( $collection ), true ) ) {
 			return $description;
 		}
@@ -112,11 +116,15 @@ class Abilities {
 		$props    = $collection->get_rest_schema()['properties'];
 		$choices  = array();
 		foreach ( $collection->get_props() as $prop ) {
-			if ( ! isset( $props[ $prop->name ] ) || ( ! $prop->is_tokens && null === $prop->enum ) ) {
+			if ( ! isset( $props[ $prop->name ] ) ) {
 				continue;
 			}
-			$choices[] = $prop->name;
-			foreach ( array( $prop->name, $prop->name . '_not' ) as $filter ) {
+			$props[ $prop->name ]['description'] = self::describe_field( $collection, $prop, $props[ $prop->name ]['description'] ?? '' );
+			if ( $prop->is_tokens || null !== $prop->enum ) {
+				$choices[] = $prop->name;
+			}
+			// Apply read guidance to every derived filter, including dates and exclusions.
+			foreach ( array_keys( $prop->get_query_schema() ) as $filter ) {
 				if ( isset( $query[ $filter ] ) ) {
 					$query[ $filter ]['description'] = self::describe_field( $collection, $prop, $query[ $filter ]['description'] ?? '' );
 				}
@@ -134,6 +142,9 @@ class Abilities {
 				'minimum' => 1,
 			),
 		);
+		if ( isset( $props['id']['description'] ) ) {
+			$id['id']['description'] = $props['id']['description'];
+		}
 		if ( in_array( 'list', $enabled, true ) ) {
 			$this->add(
 				'list',
@@ -511,6 +522,7 @@ class Abilities {
 			if ( isset( $schema['properties'][ $prop->name ] ) ) {
 				$field    = $schema['properties'][ $prop->name ];
 				$property = array_intersect_key( $field, array_flip( array( 'type', 'description', 'items', 'properties' ) ) );
+				$property['description'] = self::describe_field( $collection, $prop, $field['description'] ?? '' );
 				// Text storage can contain structured values returned by record getters.
 				if ( in_array( $prop->type, array( 'TEXT', 'LONGTEXT', 'MEDIUMTEXT', 'TINYTEXT' ), true ) && ! isset( $field['items'] ) && ! isset( $field['properties'] ) ) {
 					$property['type'] = array_values( array_unique( array_merge( (array) $property['type'], array( 'array', 'object' ) ) ) );

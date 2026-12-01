@@ -5,3 +5,5 @@
 - Collections without granular capabilities retain their legacy bulk/batch create gate, remote-action update callback, permission-filter contexts, and UI controls. Use bulk_edit for opt-in aggregate edit checks; do not reuse batch (edit_others_posts) to infer individual editing access.
 
 - Props listed in Collection::$hidden remain typed and writable in REST but are optional in create requests, regardless of database nullability. Set required=false on the collection schema without mutating cached Prop schemas; record save logic must supply any non-null internal values. Hidden is a UI convention, not an access-control boundary.
+
+- Resolve agent-facing property descriptions through Prop::get_abilities_description(), including operation-specific overrides, create/update fallback to write, and the hizzle_store_prop_abilities_description filter. Keep ordinary REST descriptions separate. Ability schema builders must delegate lookup guidance to Abilities::describe_field() instead of duplicating ability names or detecting instruction text.

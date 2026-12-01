@@ -48,6 +48,41 @@ class Prop {
 	public $description;
 
 	/**
+	 * Optional read ability description
+	 *
+	 * @var string|null
+	 */
+	public $read_abilities_description = null;
+
+	/**
+	 * Optional create ability description
+	 *
+	 * @var string|null
+	 */
+	public $create_abilities_description = null;
+
+	/**
+	 * Optional update ability description
+	 *
+	 * @var string|null
+	 */
+	public $update_abilities_description = null;
+
+	/**
+	 * Optional write ability description
+	 *
+	 * @var string|null
+	 */
+	public $write_abilities_description = null;
+
+	/**
+	 * Optional delete ability description
+	 *
+	 * @var string|null
+	 */
+	public $delete_abilities_description = null;
+
+	/**
 	 * The prop type, e.g BIGINT. Used by MYSQL.
 	 *
 	 * @var string
@@ -188,6 +223,38 @@ class Prop {
 		}
 
 		$this->js_props = (object) $this->js_props;
+	}
+
+	/**
+	 * Resolve an operation-specific ability description without changing REST schemas.
+	 *
+	 * @param string      $operation Read, create, update, write, or delete.
+	 * @param string|null $fallback Contextual query/REST description, or the normal prop description.
+	 * @return string
+	 */
+	public function get_abilities_description( $operation = 'read', $fallback = null ) {
+		$description = null;
+
+		if ( property_exists( $this, $operation . '_abilities_description' ) ) {
+			$description = $this->{ $operation . '_abilities_description' };
+		}
+
+		if ( null === $description && in_array( $operation, array( 'create', 'update' ), true ) ) {
+			$description = $this->write_abilities_description;
+		}
+
+		if ( null === $description ) {
+			$description = null === $fallback ? $this->description : $fallback;
+		}
+
+		/**
+		 * Filter the resolved ability description on every call, including fallback values.
+		 *
+		 * @param string $description Resolved description.
+		 * @param string $operation   Read, create, update, write, or delete operation.
+		 * @param Prop   $prop        Property being described.
+		 */
+		return (string) apply_filters( 'hizzle_store_prop_abilities_description', (string) $description, $operation, $this );
 	}
 
 	/**

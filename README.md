@@ -485,3 +485,49 @@ without granular capabilities receive an empty permissions object, preserving th
 existing UI behavior. For these collections, bulk and batch endpoints also keep
 their legacy create-permission gate, and remote actions continue through the
 existing update-permission callback. Per-record authorization still applies.
+
+
+## Property descriptions for abilities
+
+Props can provide agent guidance independently of their ordinary REST description:
+
+```php
+array(
+    'description'                  => 'The stored preference.',
+    'read_abilities_description'   => 'Filter records by this preference.',
+    'write_abilities_description'  => 'Set this preference using its stored value.',
+    'create_abilities_description' => 'Choose the initial preference.',
+    'update_abilities_description' => 'Replace the existing preference.',
+    'delete_abilities_description' => 'Identify the preference to remove.',
+)
+```
+
+Call `$prop->get_abilities_description( $operation )` with `read`, `create`,
+`update`, `write`, or `delete`. Create and update use their specific description,
+then `write_abilities_description`, then the normal `description`. Read, write,
+and delete use their specific description and then the normal description.
+The optional second argument supplies a contextual fallback, such as an exclusion
+filter's generated description. A NULL override means unset; an empty string is
+an explicit override. These descriptions do not change ordinary REST schemas.
+
+For dynamic guidance, use the filter instead of configuring every property:
+
+```php
+add_filter(
+    'hizzle_store_prop_abilities_description',
+    static function ( $description, $operation, $prop ) {
+        if ( 'example_people' === $prop->collection && 'preference' === $prop->name ) {
+            return $description . ' This is a configurable preference.';
+        }
+        return $description;
+    },
+    10,
+    3
+);
+```
+
+The filter runs after fallback resolution on every call and receives the resolved
+description, operation, and Prop instance. Ability schema builders should call
+`Abilities::describe_field( $collection, $prop, $fallback, $operation )` so Datastore
+adds field-options lookup guidance in one place, and only when that read operation
+is enabled. Custom descriptions and filters should not add that lookup instruction.
