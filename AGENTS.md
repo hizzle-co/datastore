@@ -18,3 +18,5 @@
 - Collection-specific agent instructions belong in `abilities_important_info`, grouped by `general`, shared `read`/`write`, and operation names. Specific entries override matching general keys. Datastore appends resolved guidance before the final description filter and exposes general/schema guidance plus per-operation guidance in collection discovery; ordinary REST descriptions remain unchanged.
 
 - Record-level invariants that also apply to internal PHP callers belong in the Record subclass save method.
+
+- Quote SQL identifiers through `wpdb::prepare()` with `%i` after validating requested names against registered collections and fields. Quote qualified references as `%i.%i`, and leave wildcard `*` outside identifier placeholders. Pass raw registered names to WordPress query-builder APIs that own their SQL generation.

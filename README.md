@@ -453,6 +453,9 @@ In the standard local plugin directory layout, the WordPress path is optional.
 Run `php tests/query-aggregate-security.php /path/to/wordpress` to check aggregate
 SQL identifier validation and quoting using WordPress's real `wpdb::prepare()`,
 without connecting to the database. The WordPress path is optional locally.
+Run `php tests/query-identifiers.php /path/to/wordpress` for registered table and
+column names, qualified joins, projections, counts, sorting, and metadata exclusions.
+This also runs the aggregate alias security checks without executing database queries.
 
 ## Requirements
 

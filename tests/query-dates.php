@@ -38,8 +38,11 @@ class Date_Query_Test_DB {
 	/** Substitute the placeholders used by the query builder. */
 	public function prepare( $sql, ...$values ) {
 		$this->prepared_queries[] = array( $sql, $values );
-		return preg_replace_callback( '/%[sdf]/', function ( $match ) use ( &$values ) {
+		return preg_replace_callback( '/%[sdfi]/', function ( $match ) use ( &$values ) {
 			$value = array_shift( $values );
+			if ( '%i' === $match[0] ) {
+				return '`' . str_replace( '`', '``', $value ) . '`';
+			}
 			return '%s' === $match[0] ? "'" . esc_sql( $value ) . "'" : (string) $value;
 		}, $sql );
 	}
@@ -53,6 +56,9 @@ require dirname( __DIR__ ) . '/src/Query.php';
 class Date_Query_Test_Collection {
 	public $keys = array();
 	public $props = array();
+
+	/** Return the registered fixture table name. */
+	public function get_db_table_name() { return 'test_records'; }
 
 	/** Retrieve a fixture property. */
 	public function get_prop( $key ) { return $this->props[ $key ]; }
@@ -70,8 +76,6 @@ class Date_Query_Test extends \Hizzle\Store\Query {
 
 	/** Retrieve the fixture collection. */
 	public function get_collection() { return $this->fixture; }
-	/** Qualify a fixture column. */
-	public function prefix_field( $field ) { return 'test_records.' . $field; }
 
 	/** Build WHERE SQL for one isolated test. */
 	public function sql( $args ) {
@@ -121,7 +125,7 @@ foreach ( array( 'UTC', 'Africa/Nairobi', 'America/New_York', 'Asia/Kolkata' ) a
 	check_date_query( false !== strpos( $query->sql( array( 'occurred_at' => null ) ), 'IS NULL' ), 'Null equality must remain unchanged.' );
 	check_date_query( false !== strpos( $query->sql( array( 'occurred_at_not' => null ) ), 'IS NOT NULL' ), 'Null inequality must remain unchanged.' );
 	check_date_query( false !== strpos( $query->sql( array( 'occurred_at_is_null' => false ) ), 'IS NOT NULL' ), 'Explicit null checks must remain unchanged.' );
-	check_date_query( false !== strpos( $query->sql( array( 'label' => 'unchanged' ) ), "label='unchanged'" ), 'Non-date equality must remain unchanged.' );
+	check_date_query( false !== strpos( $query->sql( array( 'label' => 'unchanged' ) ), "`label`='unchanged'" ), 'Non-date equality must remain unchanged.' );
 	$sql = $query->sql( array( 'occurred_at_query' => array( 'month' => 7, 'day' => 15 ) ) );
 	check_date_query( false !== strpos( $sql, 'MONTH(' ) && false !== strpos( $sql, 'DAYOFMONTH(' ), 'Anniversary components must remain native date queries.' );
 	$sql = $query->sql( array( 'occurred_at_before' => array( 'year' => 2026, 'month' => 7, 'day' => 15 ) ) );
@@ -174,7 +178,14 @@ foreach ( $payloads as $payload ) {
 	$collection->props['occurred_at']->sanitize_callback = function ( $value ) use ( $payload ) { return $payload; };
 	foreach ( array( 'occurred_at', 'occurred_at_not' ) as $key ) {
 		$query->sql( array( $key => '2026-07-15' ) );
-		$prepared = end( $GLOBALS['wpdb']->prepared_queries );
+		// Identifier preparation can follow the comparison while other fields are visited.
+		$prepared = null;
+		foreach ( array_reverse( $GLOBALS['wpdb']->prepared_queries ) as $candidate ) {
+			if ( false !== strpos( $candidate[0], '%s' ) ) {
+				$prepared = $candidate;
+				break;
+			}
+		}
 		check_date_query( false !== strpos( $prepared[0], '%s' ) && false === strpos( $prepared[0], $payload ) && array( $payload ) === $prepared[1], 'Custom sanitizer output must remain separate from the SQL template.' );
 	}
 	$collection->props['occurred_at']->sanitize_callback = null;
