@@ -345,4 +345,4 @@ try {
 ## Requirements
 
 - PHP >= 5.3.0
-- WordPress >= 4.7.0
+- WordPress >= 6.2.0

@@ -450,10 +450,14 @@ Run `php tests/query-dates.php /path/to/wordpress` to check datetime filters aga
 an installed WordPress date-query implementation without connecting to the database.
 In the standard local plugin directory layout, the WordPress path is optional.
 
+Run `php tests/query-aggregate-security.php /path/to/wordpress` to check aggregate
+SQL identifier validation and quoting using WordPress's real `wpdb::prepare()`,
+without connecting to the database. The WordPress path is optional locally.
+
 ## Requirements
 
 - PHP >= 5.3.0
-- WordPress >= 4.7.0
+- WordPress >= 6.2.0
 
 ## Granular REST capabilities
 
