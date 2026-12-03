@@ -10,7 +10,7 @@ License: GPL-3.0+
 License URI: http://www.gnu.org/licenses/gpl-2.0.txt
 Text Domain: hizzle-store
 Domain Path: /languages
-Requires at least: 4.9
+Requires at least: 6.2
 Tested up to: 6.0
 */
 
