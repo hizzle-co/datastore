@@ -20,3 +20,5 @@
 - Record-level invariants that also apply to internal PHP callers belong in the Record subclass save method.
 
 - Quote SQL identifiers through `wpdb::prepare()` with `%i` after validating requested names against registered collections and fields. Quote qualified references as `%i.%i`, and leave wildcard `*` outside identifier placeholders. Pass raw registered names to WordPress query-builder APIs that own their SQL generation.
+
+- New-record enum/boolean/token transitions use an empty previous value until the record has an ID. Schema defaults are not persisted history. Preserve initial set-to events so creation-triggered automations continue to run.
