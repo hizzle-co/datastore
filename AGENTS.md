@@ -22,3 +22,4 @@
 - Quote SQL identifiers through `wpdb::prepare()` with `%i` after validating requested names against registered collections and fields. Quote qualified references as `%i.%i`, and leave wildcard `*` outside identifier placeholders. Pass raw registered names to WordPress query-builder APIs that own their SQL generation.
 
 - New-record enum/boolean/token transitions use an empty previous value until the record has an ID. Schema defaults are not persisted history. Preserve initial set-to events so creation-triggered automations continue to run.
+- Preserve the existing collection created/updated/saved, field-transition, and record after_save hook order. Freeze transition batches after each successful write so nested saves cannot overwrite or consume another save's events. Use the transitions_persisted notification for observers that require persistence order, such as subscriber lifecycle logs, without moving existing hooks.
