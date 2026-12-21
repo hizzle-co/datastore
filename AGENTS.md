@@ -23,3 +23,4 @@
 
 - New-record enum/boolean/token transitions use an empty previous value until the record has an ID. Schema defaults are not persisted history. Preserve initial set-to events so creation-triggered automations continue to run.
 - Preserve the existing collection created/updated/saved, field-transition, and record after_save hook order. Freeze transition batches after each successful write so nested saves cannot overwrite or consume another save's events. Use the transitions_persisted notification for observers that require persistence order, such as subscriber lifecycle logs, without moving existing hooks.
+- Date_Time timestamp reads must preserve the instant, local offset, and named timezone during daylight-saving fallback. Use format('U') instead of native getTimestamp() to avoid PHP 7.4 recalculating and mutating the repeated hour. Check repeated reads on both sides of fallback under PHP 7.4 and a current runtime.
