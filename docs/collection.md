@@ -369,14 +369,14 @@ if ($products->exists($product_id)) {
 
 #### Bulk Delete Operations
 
+Both methods delete matching records individually so deletion hooks and metadata cleanup run. Emptying a table does not reset its auto-increment counter or commit the caller’s transaction.
+
 ```php
 // Delete all records matching criteria
-$deleted_count = $products->delete_where(array(
+$products->delete_where(array(
     'status' => 'draft',
     'stock' => 0,
 ));
-
-echo "Deleted {$deleted_count} products";
 
 // Delete all records (use with extreme caution!)
 $products->delete_all();
