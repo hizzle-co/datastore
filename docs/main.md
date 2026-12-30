@@ -124,7 +124,7 @@ Deletes all records matching the criteria.
 - `$where` (array) - Array of field => value pairs
 - `$collection_name` (string) - The collection name
 
-Returns `true` on success, including when nothing matches. A `WP_Error` stops deletion at the first failure. Earlier deletions are not automatically rolled back.
+Returns `true` on success, including when nothing matches. A lookup error returns immediately. Once records are loaded, each deletion is attempted. On partial or complete failure, `hizzle_delete_failed` includes `deleted` and `failed` counts and a `failures` list in the `WP_Error` data. Each entry contains `id`, `code`, `message` and `status`. Successful deletions are not rolled back.
 
 **Example:**
 ```php
@@ -151,7 +151,7 @@ Deletes all records from a collection.
 **Parameters:**
 - `$collection_name` (string) - The collection name
 
-Returns `true` on success, including when nothing matches. A `WP_Error` stops deletion at the first failure. Earlier deletions are not automatically rolled back.
+Returns `true` on success, including when nothing matches. A lookup error returns immediately. Once records are loaded, each deletion is attempted. On partial or complete failure, `hizzle_delete_failed` includes `deleted` and `failed` counts and a `failures` list in the `WP_Error` data. Each entry contains `id`, `code`, `message` and `status`. Successful deletions are not rolled back.
 
 **Example:**
 ```php
