@@ -124,7 +124,7 @@ Deletes all records matching the criteria.
 - `$where` (array) - Array of field => value pairs
 - `$collection_name` (string) - The collection name
 
-**Returns:** `int|false` - Number of rows deleted, or false on error
+Returns `true` on success, including when nothing matches. A `WP_Error` stops deletion at the first failure. Earlier deletions are not automatically rolled back.
 
 **Example:**
 ```php
@@ -139,7 +139,9 @@ $deleted = $db->delete_where(
     'orders'
 );
 
-echo "Deleted {$deleted} orders";
+if ( is_wp_error( $deleted ) ) {
+    return $deleted;
+}
 ```
 
 ### `delete_all( $collection_name )`
@@ -149,7 +151,7 @@ Deletes all records from a collection.
 **Parameters:**
 - `$collection_name` (string) - The collection name
 
-**Returns:** `int|false` - Number of rows deleted, or false on error
+Returns `true` on success, including when nothing matches. A `WP_Error` stops deletion at the first failure. Earlier deletions are not automatically rolled back.
 
 **Example:**
 ```php
